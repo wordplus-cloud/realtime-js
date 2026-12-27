@@ -26,6 +26,8 @@ All of them are in the same rooms as your web pages: a customer in the app and a
 
 **Apps come with a subscription.** [Choose your connections](https://www.wordplus.cloud/pricing#apps), starting from 1,000, and your WordPlus Cloud account gets its **Apps** page.
 
+**The React Native app of a WordPress site** with a WordPlus Cloud subscription has its rooms, presence and events on that subscription: it connects with the key of the site, and WordPress is its server ([mobile apps on WordPress](https://docs.wordplus.cloud/wordpress/mobile-apps/)).
+
 Use the app you made for your website (**Apps** in your WordPlus Cloud account), so the app and the site share rooms and users. For Capacitor, add `capacitor://localhost` and `https://localhost` to its addresses. A React Native app needs none.
 
 ## 2. Your server knows the app user

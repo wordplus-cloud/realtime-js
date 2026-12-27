@@ -95,7 +95,7 @@ A move to another server shows nobody leaving. In React, `usePresence( 'room:7' 
 ## Who is online, across your app
 
 - **Online:** every connection whose user your server vouched for (its identity, which `config()` and the keys route give) makes that user online. They go offline 10 seconds after their last connection closes, so a reload does not flicker.
-- **Who appears:** every identified user, unless your server marks them `hidden`, for a "Hide my status" setting.
+- **Who appears:** every identified user, unless your server marks them `hidden`, for a "Hide my status" setting. When the setting changes, call `realtime.user( id ).refresh()`: their open pages follow at once ([a user](sending.md#a-user)).
 - **Who may watch:** identified users only, up to 1,000 users a connection.
 
 ```ts
@@ -112,6 +112,7 @@ Your server says who stays hidden, with `hidden`, which answers for each user, a
 
 ```ts
 const realtime = createRealtime( { /* … */ hidden: async ( user ) => ( await settingsOf( user ) ).hideStatus } );   // "Hide my status"
+await realtime.user( 42 ).refresh();   // after user 42 changed it: hidden, or shown, at once
 await realtime.online.has( 42 );   // and .count(), .list(), .states( [ 42, 43 ] )
 ```
 
@@ -119,6 +120,7 @@ await realtime.online.has( 42 );   // and .count(), .list(), .states( [ 42, 43 ]
 
 ```php
 $realtime = Realtime::fromEnvironment( [ 'hidden' => fn ( $user ) => settings_of( $user )->hide_status ] );   // "Hide my status"
+$realtime->user( 42 )->refresh();   // after user 42 changed it: hidden, or shown, at once
 $realtime->online()->has( 42 );   // and ->count(), ->list(), ->states( [ 42, 43 ] )
 ```
 
@@ -126,6 +128,7 @@ $realtime->online()->has( 42 );   // and ->count(), ->list(), ->states( [ 42, 43
 
 ```python
 realtime = Realtime.from_environment(hidden=lambda user: settings_of(user).hide_status)   # "Hide my status"
+realtime.user(42).refresh()   # after user 42 changed it: hidden, or shown, at once
 realtime.online.has(42)   # and .count(), .list(), .states([42, 43])
 ```
 

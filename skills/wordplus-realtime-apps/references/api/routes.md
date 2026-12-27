@@ -81,6 +81,7 @@ What a room keeps and allows, in `r`, only what is set:
 | `h` | `[ last, days ]` | keeps its last events, up to 1,000, for at most 5 minutes (`0.003472222222222222` of a day). `history: { last, seconds }` in your rule is written here in days |
 | `e` | `[ names ]` or `"*"` | the events pages may send to it. None: a room only your server sends to |
 | `w` | `[ names ]` or `"*"` | the page events your webhook gets |
+| `o` | `0` to `60` | when your webhook hears `room.occupied` and `room.vacated`: `0` never, or the seconds `room.vacated` waits for the room to fill again, neither said when it does. Left out: both at once |
 | `ro` | `1` | this user may send nothing |
 
 ```json

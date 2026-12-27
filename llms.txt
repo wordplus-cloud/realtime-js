@@ -10,7 +10,7 @@ All of them, with the pages of the PHP and Python packages, on the web: https://
 - [Why WordPlus Cloud](docs/why.md): what the cloud runs and adds beside a framework's own websockets
 - [Rooms](docs/rooms.md): names and patterns, declaring rooms and their rules, what a room keeps and allows, joining, history
 - [Presence and who is online](docs/presence.md): a presence room's members, counting, rt.online across the app, <online-list>
-- [Sending from your server](docs/sending.md): to().emit(), toUser(), except(), batch(), in() (count, members, history, forget, kick), webhooks
+- [Sending from your server](docs/sending.md): to().emit(), toUser(), except(), batch(), in() (count, members, history, forget, kick), histories(), user() (get, disconnect, ask, refresh), webhooks taken once
 - [Events from the page](docs/events.md): a room's emit list, emit, emitWithAck, volatile, timeout, what an event carries in TypeScript, <chat-room>
 - [Calls, group calls and the call screen](docs/calls.md): a token from your own route for each call, calls between two people, adding people, group calls, your camera and microphone, the device settings, backgrounds and AI noise removal, <call-button>, testing a call, end reasons
 - [Live streams](docs/streams.md): a host live to an audience from a browser, a phone or OBS, its chat, reactions and moderation, <live-stream>

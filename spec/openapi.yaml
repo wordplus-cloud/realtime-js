@@ -116,7 +116,7 @@ paths:
         Sends up to 100 events in one request, each as Send an event takes it. The answer
         has the kept ids of each, in their order.
 
-        The packages send each event of `realtime.batch( events )` as its own request instead, so their batch has no
+        The packages send `realtime.batch( events )` in as many requests of 100 as it needs, so their batch has no
         limit of 100.
       requestBody:
         required: true
@@ -421,6 +421,94 @@ paths:
           source: |
             answer, err := app.Request("DELETE", "/wordplus/realtime/rooms/"+url.PathEscape("order:42")+"/history", nil)
 
+  /wordplus/realtime/history/batch:
+    post:
+      tags: [Rooms]
+      operationId: historyBatch
+      summary: The history of many rooms
+      description: |
+        The history of up to 100 rooms in one request, each as The history of a room gives it, in the order asked: for
+        a page that lists conversations with their latest messages.
+
+        In the packages: `realtime.histories( { [ room ]: { after, limit } } )`, in as many requests of 100 as it needs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ rooms ]
+              properties:
+                rooms:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [ room ]
+                    properties:
+                      room: { type: string, description: The name of a room. }
+                      after: { $ref: '#/components/schemas/EventId' }
+                      limit: { type: integer, minimum: 1, maximum: 100, default: 50, description: How many. }
+            example: { rooms: [ { room: 'chat:34:42', limit: 1 }, { room: 'chat:34:43', limit: 1 } ] }
+      responses:
+        '200':
+          description: The history of each room.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ ok, rooms ]
+                properties:
+                  ok: { type: boolean, const: true }
+                  rooms:
+                    type: array
+                    items:
+                      type: object
+                      required: [ room, events, more ]
+                      properties:
+                        room: { type: string }
+                        events: { type: array, items: { $ref: '#/components/schemas/KeptEvent' } }
+                        more: { type: boolean, description: Whether there are older events. }
+              example: { ok: true, rooms: [ { room: 'chat:34:42', events: [ { id: '1791638400000-0', at: 1791638400000, event: message, data: 'ch:chat:34:42:1:1.AQEB…', from: '34' } ], more: true }, { room: 'chat:34:43', events: [], more: false } ] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/NotIncluded' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+      x-codeSamples:
+        - lang: Shell
+          label: curl
+          source: |
+            wordplus POST /wordplus/realtime/history/batch '{"rooms":[{"room":"chat:34:42","limit":1},{"room":"chat:34:43","limit":1}]}'
+        - lang: JavaScript
+          label: Node
+          source: |
+            const { rooms } = await wordplus('POST', '/wordplus/realtime/history/batch', { rooms: [
+                { room: 'chat:34:42', limit: 1 },
+                { room: 'chat:34:43', limit: 1 },
+            ] });
+        - lang: Python
+          label: Python
+          source: |
+            page = wordplus("POST", "/wordplus/realtime/history/batch", {"rooms": [
+                {"room": "chat:34:42", "limit": 1},
+                {"room": "chat:34:43", "limit": 1},
+            ]})
+        - lang: PHP
+          label: PHP
+          source: |
+            $page = wordplus('POST', '/wordplus/realtime/history/batch', ['rooms' => [
+                ['room' => 'chat:34:42', 'limit' => 1],
+                ['room' => 'chat:34:43', 'limit' => 1],
+            ]]);
+        - lang: Go
+          label: Go
+          source: |
+            page, err := app.Request("POST", "/wordplus/realtime/history/batch", map[string]any{"rooms": []any{
+                map[string]any{"room": "chat:34:42", "limit": 1},
+                map[string]any{"room": "chat:34:43", "limit": 1},
+            }})
+
   /wordplus/realtime/rooms/{name}/kick:
     post:
       tags: [Rooms]
@@ -699,6 +787,73 @@ paths:
           label: Go
           source: |
             _, err := app.Request("POST", "/wordplus/realtime/users/42/disconnect", nil)
+
+  /wordplus/realtime/users/{id}/profile:
+    post:
+      tags: [Users]
+      operationId: refreshUser
+      summary: Tell a user's entry and hidden state now
+      description: |
+        Tells the realtime server now what the user's next identity would carry: their entry in the directory (`pd` and
+        `pdh`, as in the identity token) and whether they hide (`hid` there, `hidden` here). Without it, an open page keeps
+        the identity it loaded with until its token is renewed. Send it when a user renames, changes their picture or turns
+        "Hide my status" on or off: a user who hides is offline at once on every page. `profile` null forgets their entry.
+
+        In the packages: `realtime.user( id ).refresh()`, from your `profile` and `hidden`.
+      parameters:
+        - $ref: '#/components/parameters/User'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ profile, hidden ]
+              properties:
+                profile:
+                  type: [ object, 'null' ]
+                  description: The entry as `pd` of the identity token carries it, its strings sealed, or null to forget it.
+                pdh: { type: string, description: The `pdh` of the identity token, with an entry. }
+                hidden: { type: boolean, description: True for a user never shown online. }
+            example: { profile: { user_id: 42, name: 'ch:directory:20797:1:1.AQEB…', avatar: '' }, pdh: '9f2c…', hidden: false }
+      responses:
+        '200':
+          description: Told. `sockets` is how many of their connections followed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ ok, profile, sockets ]
+                properties:
+                  ok: { type: boolean, const: true }
+                  profile: { type: string, enum: [ same, new, changed, deleted, older ], description: What became of the entry. `older` when a newer one was kept. }
+                  sockets: { type: integer }
+              example: { ok: true, profile: changed, sockets: 2 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/NotIncluded' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+      x-codeSamples:
+        - lang: Shell
+          label: curl
+          source: |
+            wordplus POST '/wordplus/realtime/users/42/profile' '{"profile":null,"hidden":true}'
+        - lang: JavaScript
+          label: Node
+          source: |
+            const { sockets } = await wordplus('POST', '/wordplus/realtime/users/42/profile', { profile: null, hidden: true });
+        - lang: Python
+          label: Python
+          source: |
+            wordplus("POST", "/wordplus/realtime/users/42/profile", {"profile": None, "hidden": True})
+        - lang: PHP
+          label: PHP
+          source: |
+            wordplus('POST', '/wordplus/realtime/users/42/profile', ['profile' => null, 'hidden' => true]);
+        - lang: Go
+          label: Go
+          source: |
+            _, err := app.Request("POST", "/wordplus/realtime/users/42/profile", map[string]any{"profile": nil, "hidden": true})
 
   /wordplus/realtime/users/{id}/ask:
     post:

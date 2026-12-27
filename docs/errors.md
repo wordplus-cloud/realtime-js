@@ -65,7 +65,7 @@ These eleven names belong to the room and the connection. Neither your server no
 
 ## Sending
 
-`RealtimeError` from `to().emit()`, `toUser().emit()`, `batch()`, `room()`, `user()`, `call()`, `webhooks` and the lists:
+`RealtimeError` from `to().emit()`, `toUser().emit()`, `batch()`, `room()`, `histories()`, `user()`, `call()`, `webhooks` and the lists:
 
 | Code | Why |
 |---|---|
@@ -80,6 +80,17 @@ These eleven names belong to the room and the connection. Neither your server no
 | `unreachable`, `http_<status>` | the server could not be reached |
 
 What `stream( name )` refuses is under [live streams](#from-your-server).
+
+### What your webhook route answers
+
+WordPlus Cloud reads these from your server, and lists them with each try in `webhooks.deliveries()`:
+
+| Status | Code | Why |
+|---|---|---|
+| `401` | `missing_signature`, `stale_signature`, `bad_signature` | the request was not signed by WordPlus Cloud for your app, or more than 5 minutes ago: set the clock of your server by NTP |
+| `401` | `replayed_signature` | a copy of a delivery your route took already. Each is taken once within its 5 minutes, and WordPlus Cloud signs each try anew, so it never sends one: a copy came from someone else |
+| `500` | `handler_failed` | a handler of `on()` threw, so the delivery is tried again later |
+| `500` | `store_failed` | the store the route keeps its deliveries in threw (`webhookDeliveries` in Node, `webhook_deliveries` in PHP and Python): nothing was handled, and it is tried again later |
 
 ## Calls
 

@@ -76,7 +76,7 @@ A page hears it as it hears what is sent to its user, with `rt.on( 'notice', …
 
 ## Many at once
 
-Several events in one call: each is sent as an emit of its own, one after the other, sealed as it would be alone, and the answer is the kept ids of each, in their order.
+Several events in one call, sent in as few requests as WordPlus Cloud takes (100 parts a request, where an event to rooms and users is one part for each), each sealed as it would be alone. The answer is the kept ids of each, in their order. An event that names no room, user or everyone throws before any is sent.
 
 **Node**
 
@@ -113,6 +113,7 @@ realtime.batch([
 await realtime.room( 'room:7' ).count();
 await realtime.room( 'room:7' ).members();                      // { count, list: [ { id, info } ], next? }, their info opened
 await realtime.room( 'chat:34:42' ).history( { limit: 50 } );   // { events, more }, oldest first, opened
+await realtime.histories( { 'chat:34:42': { limit: 50 }, 'chat:34:43': { after: id } } );   // { 'chat:34:42': { events, more }, … }
 await realtime.room( 'chat:34:42' ).forget( id );               // one kept event, forget() for all
 await realtime.room( 'chat:34:42' ).remove( 43 );               // out now
 await realtime.room( 'chat:34:42' ).removeEveryone();           // everyone out now
@@ -126,6 +127,7 @@ await realtime.room( 'chat:34:42' ).recheckEveryone();          // the same for 
 $realtime->room( 'room:7' )->count();
 $realtime->room( 'room:7' )->members();                        // [ 'count', 'list' => [ [ 'id', 'info' ] ], 'next'? ], their info opened
 $realtime->room( 'chat:34:42' )->history( [ 'limit' => 50 ] );   // [ 'events', 'more' ], oldest first, opened
+$realtime->histories( [ 'chat:34:42' => [ 'limit' => 50 ], 'chat:34:43' => [ 'after' => $id ] ] );   // [ 'chat:34:42' => [ 'events', 'more' ], … ]
 $realtime->room( 'chat:34:42' )->forget( $id );                // one kept event, forget() for all
 $realtime->room( 'chat:34:42' )->remove( 43 );                 // out now
 $realtime->room( 'chat:34:42' )->removeEveryone();             // everyone out now
@@ -139,12 +141,15 @@ $realtime->room( 'chat:34:42' )->recheckEveryone();            // the same for e
 realtime.room("room:7").count()
 realtime.room("room:7").members()                    # {"count", "list": [{"id", "info"}], "next"?}, their info opened
 realtime.room("chat:34:42").history(limit=50)        # {"events", "more"}, oldest first, opened
+realtime.histories({"chat:34:42": {"limit": 50}, "chat:34:43": {"after": event_id}})   # {"chat:34:42": {"events", "more"}, …}
 realtime.room("chat:34:42").forget(event_id)         # one kept event, forget() for all
 realtime.room("chat:34:42").remove(43)               # out now
 realtime.room("chat:34:42").remove_everyone()        # everyone out now
 realtime.room("chat:34:42").recheck(43)              # your rule asked again, in this room alone
 realtime.room("chat:34:42").recheck_everyone()       # the same for everyone in it
 ```
+
+**Histories** reads many rooms in one request, 100 rooms a request, each as `history()` gives it: for a page that lists conversations with their latest messages. A realtime server from before it is asked room by room.
 
 **Remove** takes the user connections out of the room at once, and refuses the token they had. Their page hears `kicked`, and may join again straight away, which asks your rule, so to keep them out, your rule says no for them, from your own data such as a ban list: a room has no ban of its own. With the key generations kept ([encryption](encryption.md#when-someone-loses-access)), it also moves the room key on, so a sealed event after it is not theirs to read.
 
@@ -184,6 +189,7 @@ A page has 100 rooms, or `limit` up to 1,000. While there are more, send `next` 
 await realtime.user( 42 ).get();                     // { id, online, at?, connections }
 await realtime.user( 42 ).disconnect();              // out of everything at once
 const replies = await realtime.user( 42 ).ask( 'cart', { why: 'checkout' }, { timeout: 5000 } );   // [ { data, at } ]
+await realtime.user( 42 ).refresh();                 // their entry and hidden state, told now
 ```
 
 **PHP**
@@ -192,6 +198,7 @@ const replies = await realtime.user( 42 ).ask( 'cart', { why: 'checkout' }, { ti
 $realtime->user( 42 )->get();                        // [ 'id', 'online', 'at'?, 'connections' ]
 $realtime->user( 42 )->disconnect();                 // out of everything at once
 $replies = $realtime->user( 42 )->ask( 'cart', [ 'why' => 'checkout' ], [ 'timeout' => 5000 ] );   // [ [ 'data', 'at' ] ]
+$realtime->user( 42 )->refresh();                    // their entry and hidden state, told now
 ```
 
 **Python**
@@ -200,10 +207,12 @@ $replies = $realtime->user( 42 )->ask( 'cart', [ 'why' => 'checkout' ], [ 'timeo
 realtime.user(42).get()                              # {"id", "online", "at"?, "connections"}
 realtime.user(42).disconnect()                       # out of everything at once
 replies = realtime.user(42).ask("cart", {"why": "checkout"}, timeout=5000)   # [{"data", "at"}]. await … .aask(…) from async code
+realtime.user(42).refresh()                          # their entry and hidden state, told now
 ```
 
 - **`get()`** says whether the user is online, since when they were last seen when they are not, and how many of their connections your server vouched for are open.
 - **`disconnect()`** takes the user out of everything at once, on every connection: every room, their identity, their calls ringing, their group calls and the live streams they watch (a host stays). Their pages then ask your routes for new tokens, and the tokens signed for them before are refused, so your rules decide whether they come back. Use it when you end the session of a user, change their password, or block them: they are out within a second, not when their token expires. Their pages hear `signed_out`. The connection stays open for everything else on it.
+- **`refresh()`** tells WordPlus Cloud now what the user's next identity would carry: their entry, from your `profile`, and whether they hide, from your `hidden`. Without it, an open page keeps the identity it loaded with until its token is renewed, up to 6 hours. Call it when a user renames, changes their picture or turns "Hide my status" on or off: a user who hides is offline at once on every page, and the pages that read the directory next get the new entry. It costs one request and sends nothing to other pages. A user without an entry is forgotten. A realtime server from before it answers `http_404`.
 - **`ask()`** sends an event to the open pages of the user and waits for their replies: the first one, or with `all: true` every one within `timeout` (10 seconds by default, a minute at most). No page answering is `[]`. A page answers with `rt.answer()`:
 
 ```js
@@ -291,7 +300,7 @@ realtime.on("user.offline", lambda e: mark_away(e["user"]))
 | Event | |
 |---|---|
 | a page event name | `{ id, at, room, event, data, from, event_id }`, for the events a room rule names in `webhook`. `event_id` is the id the pages saw (`meta.id`), what your app keeps it by |
-| `room.occupied`, `room.vacated` | `{ id, at, room }`: the first one in, the last one out |
+| `room.occupied`, `room.vacated` | `{ id, at, room }`: the first one in, the last one out. The room rule's `occupancy` says when: at once by default, `false` never, or a number of seconds, at most 60, that `room.vacated` waits for the room to fill again, neither said when it does, so a page that reloads makes no pair |
 | `member.joined`, `member.left` | `{ id, at, room, user }`, in a presence room |
 | `user.online`, `user.offline` | `{ id, at, user }` |
 | `stream.live`, `stream.ended` | `{ id, at, stream, started_at, ended_at }`: a [live stream](streams.md) going live and ending, the times in milliseconds |
@@ -303,6 +312,44 @@ realtime.on("user.offline", lambda e: mark_away(e["user"]))
 
 - **Signed** with a key of its own (`wordplus-realtime webhook v1`), and checked before a handler sees it. Sealed data comes opened.
 - **Batched,** and sent **at least once:** each event has its id, so a repeat can be dropped. A request that fails is tried again, later each time, for 24 hours.
+- **Taken once:** the route keeps each delivery it took for as long as its signature holds, and refuses a copy of it (`401`, `replayed_signature`), so a request someone caught on the way can't be sent again. WordPlus Cloud signs each try anew, so a delivery tried again is taken. The route keeps them in memory in Node, in files of the temporary folder in PHP and Python, and in the cache in Laravel. Where several servers answer the webhook, give it a store they share:
+
+**Node**
+
+```ts
+import { createClient } from 'redis';
+
+const redis = await createClient().connect();
+const realtime = createRealtime( { /* … */ webhookDeliveries: {
+    // true when the key was not kept yet: Redis SET NX EX.
+    add: async ( key, seconds ) => ( await redis.set( key, '1', { NX: true, EX: seconds } ) ) === 'OK',
+} } );
+```
+
+**PHP**
+
+```php
+// Laravel: WORDPLUS_REALTIME_WEBHOOK_DELIVERIES=redis, a cache store every server shares.
+final class RedisDeliveries implements WordPlus\Realtime\DeliveryStore
+{
+    public function __construct( private Redis $redis ) {}
+    public function add( string $key, int $seconds ): bool { return true === $this->redis->set( $key, '1', [ 'nx', 'ex' => $seconds ] ); }
+}
+
+$realtime = Realtime::fromEnvironment( [ 'webhook_deliveries' => new RedisDeliveries( $redis ), … ] );
+```
+
+**Python**
+
+```python
+class RedisDeliveries:
+    def add(self, key, seconds):
+        return bool(redis.set(key, "1", nx=True, ex=seconds))
+
+realtime = Realtime.from_environment(webhook_deliveries=RedisDeliveries(), …)
+```
+
+In Django, a class whose `add` answers `cache.add(key, 1, seconds)` is one.
 
 ### While you develop
 

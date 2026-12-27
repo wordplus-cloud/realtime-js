@@ -141,7 +141,7 @@ wordplus_realtime()->to( 'job:' . $job_id )->emit( 'progress', array( 'done' => 
 wordplus_realtime()->to_user( $order->get_customer_id() )->emit( 'notice', array( 'text' => 'Your order shipped' ) );   // every tab and app they have open
 ```
 
-A worker that sends many updates hands them over in one call: `realtime.batch( [ … ] )`, each sent as an emit of its own ([sending](../sending.md#many-at-once)).
+A worker that sends many updates hands them over in one call: `realtime.batch( [ … ] )`, sent in as few requests as it can, 100 to a request ([sending](../sending.md#many-at-once)).
 
 ## The page
 

@@ -409,7 +409,7 @@ add_action( 'rest_api_init', function () {
 } );
 ```
 
-- **A score** goes to each player alone, on every page and app they have open, sealed with their own key. `batch()` takes them in one call and sends each as its own emit, one after another: for a quiz of many players, send them from a background job, so the route answers the host at once ([many at once](../sending.md#many-at-once)).
+- **A score** goes to each player alone, on every page and app they have open, sealed with their own key. `batch()` takes them in one call and sends them in as few requests as it can, 100 to a request: for a quiz of many players, send them from a background job, so the route answers the host at once ([many at once](../sending.md#many-at-once)).
 - **On WordPress,** the page calls these REST routes with the REST nonce, which `wp.apiFetch` sends, so the route knows the host.
 - **A poll with a time limit:** a job of your server closes it as its time ends, with the same route code. Send its end with the poll, `ends_at`, for the pages to count down.
 

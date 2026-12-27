@@ -52,7 +52,7 @@ Each package carries the browser files, the client as an ES module among them, a
 
 The same packages are on the WordPlus mirror, packages.wordplus.cloud, for a network that cannot reach the registries:
 
-- **npm:** `npm install https://packages.wordplus.cloud/npm/wordplus-realtime-1.2.0.tgz`. Every version is listed in [index.json](https://packages.wordplus.cloud/npm/index.json).
+- **npm:** `npm install https://packages.wordplus.cloud/npm/wordplus-realtime-1.3.0.tgz`. Every version is listed in [index.json](https://packages.wordplus.cloud/npm/index.json).
 - **Composer:** `composer config repositories.wordplus composer https://packages.wordplus.cloud/composer`, then `composer require` as above.
 - **pip and uv:** add `--find-links https://packages.wordplus.cloud/pypi/index.html`.
 

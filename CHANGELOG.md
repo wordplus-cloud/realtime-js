@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.3.0 - 2026-12-27
+
+Every name that worked in 1.2.0 still works.
+
+### Security
+
+- **The webhook takes each delivery once.** A copy of a delivery it took is refused with `401` `replayed_signature`
+  for as long as its signature holds, so a request caught on the way can't be sent again. WordPlus Cloud signs each try
+  anew, so a delivery tried again is still taken. The route keeps them in memory, one store for each `Realtime`: where
+  several servers or processes answer the webhook, give `webhookDeliveries` a store they share, `{ add( key, seconds ) }`
+  (Redis `SET NX EX`). A store that throws answers `500` `store_failed`, so the delivery comes again later.
+
+### New
+
+- **`batch()` in as few requests as it can,** 100 parts to a request, where it sent each event as an emit of its own.
+  Each event still gets its own ids, and an event that names no room, user or everyone throws before any is sent.
+- **`histories( { [ room ]: { after, limit } } )`:** many rooms' history in one request, 100 rooms to a request, each
+  as `room( name ).history()` gives it. A realtime server from before it is asked room by room.
+- **`user( id ).refresh()`** tells WordPlus Cloud now what the user's next identity would carry: their entry, from
+  `profile`, and whether they hide, from `hidden`. Call it when a user renames, changes their picture or turns "Hide my
+  status" on or off, so their open pages follow at once rather than at their next token.
+- **The room option `occupancy`:** when the webhook hears `room.occupied` and `room.vacated`. At once by default,
+  `false` never, or a number of seconds, at most 60, that `room.vacated` waits for the room to fill again, neither
+  said when it does. A realtime server from before it reads the token as before.
+- **Calls that hold on a weak or changing connection.** Where the upload is short, a call sends a smaller picture and a
+  lighter microphone, so the words get through first. Both come back by themselves once the connection is clear, and
+  a try that fails waits longer before the next. A browser tab shared in a group call goes out in smaller sizes too, so
+  a viewer on a slow connection gets one of those rather than a picture that stands still.
+- **Live stream viewers in chunks,** with their picture chosen, their connection rated and their freezes shown.
+- **A room left keeps its token,** so joining it again asks your server nothing.
+- The browser client is @wordplus/realtime-client 1.0.196 (1.0.87 before), and its rooms are on the mesh client 1.0.33,
+  whose joins move off their server only while it stays silent.
+
+### Fixed
+
+- A call that reconnected towards Firefox lost its sound and picture.
+- A hang-up or an answer given while the connection was down is no longer lost.
+- A live stream's shared screen that hardly changes keeps its frames: it is captured at 15 frames a second at least.
+
 ## 1.2.0 - 2026-11-18
 
 Every name that worked in 1.1.0 still works. Where this release adds a shorter or clearer name, the old one is kept

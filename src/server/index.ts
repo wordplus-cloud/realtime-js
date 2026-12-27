@@ -78,6 +78,8 @@ export const BAN_MOST_MINUTES = 7 * 24 * 60;
 /** Events in one batch request, and a webhook's signature's window. */
 export const BATCH = 100;
 export const WEBHOOK_WINDOW_S = 300;
+/** What a delivery the webhook took is kept under, with its signature after it. */
+const DELIVERY_PREFIX = 'wordplus-realtime:webhook:';
 
 /** A user's entry in the directory: a name at least, and anything else the app's pages show of them. */
 export interface Profile {
@@ -102,11 +104,20 @@ export interface RoomOptions {
     emit?: string[] | '*';
     /** Which of those the app's server gets too, by webhook. */
     webhook?: string[] | '*';
+    /**
+     * When the webhook hears `room.occupied` and `room.vacated`: at once (true, the default), never (false), or a number
+     * of seconds up to 60 the vacated waits for the room to fill again, neither said for a page that comes back within
+     * them, as a reload or the app's next page does.
+     */
+    occupancy?: boolean | number;
     /** Anyone may join, signed in or not, with a grant that names no user and may sit in a cached page. */
     public?: boolean;
     /** Seal its events, its members' info and its history with the room's key (true; false for a public room). */
     seal?: boolean;
 }
+
+/** The most seconds a room's vacated waits for it to fill again (`occupancy`). */
+export const MAX_VACATED_WAIT = 60;
 
 /** The `{part}`s a pattern names: `'id'` of `order:{id}`, `'a' | 'b'` of `chat:{a}:{b}`. */
 type PartsOf<Pattern extends string> = Pattern extends `${string}{${infer Part}}${infer Rest}` ? Part | PartsOf<Rest> : never;
@@ -259,6 +270,11 @@ export interface RealtimeOptions {
     hidden?: (user: UserId) => boolean | Promise<boolean>;
     /** Where the keys' generations are kept, for kick(), rotateRoom() and rotateUser(). */
     generations?: GenerationStore;
+    /**
+     * Where the webhook keeps the deliveries it took, so a copy of one is refused: in this process's memory by default.
+     * Give one your servers share (Redis, a KV store) where several servers or instances take the webhook.
+     */
+    webhookDeliveries?: DeliveryStore;
     /** Seal what goes through the realtime server (true). */
     seal?: boolean;
     /** Where the app serves the routes: `{base}/auth`, `{base}/calls`, `{base}/keys`, `{base}/webhook`. '/api/realtime' by default. */
@@ -290,6 +306,27 @@ export interface RealtimeOptions {
     tokenTtl?: number;
     callTokenTtl?: number;
     fetch?: typeof fetch;
+}
+
+/**
+ * Where the webhook keeps the deliveries it took. `add( key, seconds )` keeps the key for that long and answers true,
+ * or answers false when the key is kept already: Redis's SET NX EX, a cache's add().
+ */
+export interface DeliveryStore {
+    add(key: string, seconds: number): boolean | Promise<boolean>;
+}
+
+/** The deliveries a webhook took, in this process's memory: the default, for an app on one server. */
+export class MemoryDeliveries implements DeliveryStore {
+    private readonly kept = new Map<string, number>();
+
+    add(key: string, seconds: number): boolean {
+        const now = Date.now();
+        for (const [k, until] of this.kept) if (until <= now) this.kept.delete(k);
+        if (this.kept.has(key)) return false;
+        this.kept.set(key, now + seconds * 1000);
+        return true;
+    }
 }
 
 export interface Grant {
@@ -643,6 +680,8 @@ interface RoomEntry {
         history: { last: number; days: number } | null;
         emit: string[] | '*';
         webhook: string[] | '*';
+        /** null at once, 0 never, n the seconds the vacated waits. */
+        occupancy: number | null;
     };
     rule: RoomRule | null;
 }
@@ -691,6 +730,7 @@ export class Realtime {
     private warnedUser = false;
     private readonly warnedNoRule = new Set<string>();
     private localKeys: Keys | null = null;
+    private readonly deliveries: DeliveryStore;
 
     // The credentials are checked as they are first used, not here: a build that loads the app without them, such as
     // `next build` collecting its routes, runs, and the first request says what is missing.
@@ -698,6 +738,7 @@ export class Realtime {
         this.online = new OnlineQueries(this);
         this.webhooks = new WebhookQueries(this);
         this.recordings = new RecordingQueries(this);
+        this.deliveries = options.webhookDeliveries ?? new MemoryDeliveries();
     }
 
     /** The keys of the local key, which seal and open what the app sends. */
@@ -860,9 +901,9 @@ export class Realtime {
         return { count: answer.count, rooms: answer.rooms ?? [], ...(answer.next ? { next: String(answer.next) } : {}) };
     }
 
-    /** A user as the realtime server knows them: their state, taking them out of everything at once, asking their pages. */
+    /** A user as the realtime server knows them: their state, taking them out of everything at once, asking their pages, telling it what changed. */
     user(id: UserId): UserQueries {
-        return new UserQueries(this, String(id));
+        return new UserQueries(this, String(id), id);
     }
 
     /** What the app uses now: its connections, and the credits of its account as WordPlus Cloud last said. */
@@ -891,11 +932,71 @@ export class Realtime {
         return new StreamQueries(this, name);
     }
 
-    /** Several events at once, each as an emit takes them; 100 to a request. The kept events' ids, by room, for each. */
+    /**
+     * Several events at once, each as an emit takes them, in as few requests as the realtime server takes (100 parts a
+     * request), not one an event: an action that tells several rooms costs one request. The kept events' ids, by room,
+     * for each. An event it would refuse throws before anything is sent.
+     */
     async batch(events: EmitEvent[]): Promise<Array<Record<string, string>>> {
-        const out: Array<Record<string, string>> = [];
-        for (const event of events) out.push(await this.emitEvent(event));
+        const parts: Record<string, unknown>[] = [];
+        const whose: number[] = [];
+        for (const [i, event] of events.entries()) {
+            for (const part of await this.partsOf(event)) {
+                parts.push(part);
+                whose.push(i);
+            }
+        }
+
+        const out: Array<Record<string, string>> = events.map(() => ({}));
+        if (parts.length === 1) {
+            Object.assign(out[whose[0]], ((await this.signed('POST', '/wordplus/realtime/emit', parts[0])) as { ids?: Record<string, string> }).ids ?? {});
+            return out;
+        }
+        for (let i = 0; i < parts.length; i += BATCH) {
+            const answer = (await this.signed('POST', '/wordplus/realtime/emit/batch', { events: parts.slice(i, i + BATCH) })) as { ids?: unknown };
+            const kept = Array.isArray(answer.ids) ? (answer.ids as Array<Record<string, string> | null>) : [];
+            for (let k = 0; k < Math.min(BATCH, parts.length - i); k++) Object.assign(out[whose[i + k]], kept[k] ?? {});
+        }
         return out;
+    }
+
+    /**
+     * Many rooms' history at once, each after its own event id: what `room( name ).history()` gives for each, by room,
+     * in as few requests as the realtime server takes (100 rooms a request), as a server that reads its rooms every
+     * minute does. A realtime server from before it is asked room by room.
+     */
+    async histories(asks: Record<string, { after?: string; limit?: number }>): Promise<Record<string, { events: KeptEvent[]; more: boolean }>> {
+        const out: Record<string, { events: KeptEvent[]; more: boolean }> = {};
+        const rooms = Object.keys(asks);
+        for (let i = 0; i < rooms.length; i += BATCH) {
+            const chunk = rooms.slice(i, i + BATCH);
+            const body = chunk.map((room) => {
+                const ask = asks[room] ?? {};
+                return { room, ...(ask.after ? { after: String(ask.after) } : {}), ...(ask.limit !== undefined ? { limit: Number(ask.limit) } : {}) };
+            });
+
+            let answer: { rooms?: Array<{ events?: unknown; more?: boolean }> };
+            try {
+                answer = (await this.signed('POST', '/wordplus/realtime/history/batch', { rooms: body })) as typeof answer;
+            } catch (error) {
+                if (!(error instanceof RealtimeError) || (error.code !== 'http_404' && error.code !== 'not_found')) throw error;
+                for (const room of chunk) out[room] = await new RoomQueries(this, room).history(asks[room] ?? {});
+                continue;
+            }
+
+            for (const [k, room] of chunk.entries()) {
+                const one = answer.rooms?.[k] ?? {};
+                out[room] = { events: await this.keptEvents(one.events), more: !!one.more };
+            }
+        }
+        return out;
+    }
+
+    /** @internal A room's kept events as the realtime server lists them, opened. */
+    async keptEvents(events: unknown): Promise<KeptEvent[]> {
+        return Promise.all(
+            (Array.isArray(events) ? events : []).map(async (e: any) => ({ id: String(e.id ?? ''), at: Number(e.at ?? 0), event: String(e.event ?? ''), data: await this.opened(e.data), ...(e.from !== undefined ? { from: String(e.from) } : {}) })),
+        );
     }
 
     /** What the auth route answers for the rooms asked: one token for those allowed, their keys, and why each other was refused. */
@@ -1332,9 +1433,26 @@ export class Realtime {
         const { pd, pdh } = await this.keys.profile(user, plain, this.sealing());
         const now = nowS();
         const exp = now + clamp(this.options.tokenTtl ?? TOKEN_TTL, 60, MAX_TTL);
-        const hid = this.options.hidden ? (await this.options.hidden(user)) === true : false;
+        const hid = await this.hides(user);
 
         return { token: await jwt({ iss: this.site, aud: IDENTITY_AUDIENCE, iat: now, exp, sub: String(user), pd, pdh, ...(hid ? { hid: true } : {}) }, await this.tokenKeyOf()), exp };
+    }
+
+    /**
+     * @internal What a user's next identity would carry, as the realtime server takes it to refresh them: their entry
+     * in the directory (none for a user without a profile or cut off from the keys, which it forgets) and whether they hide.
+     */
+    async profileState(user: UserId): Promise<{ profile: unknown; pdh?: string; hidden: boolean }> {
+        const hidden = await this.hides(user);
+        if (!known(user) || !(await this.userHasKeys(user))) return { profile: null, hidden };
+        const plain = await this.profileOf(user);
+        if (!plain) return { profile: null, hidden };
+        const { pd, pdh } = await this.keys.profile(user, plain, this.sealing());
+        return { profile: pd, pdh, hidden };
+    }
+
+    private async hides(user: UserId): Promise<boolean> {
+        return this.options.hidden ? (await this.options.hidden(user)) === true : false;
     }
 
     /** Moves a room's key on, when someone lost access to it; needs `generations`. */
@@ -1469,7 +1587,8 @@ export class Realtime {
     /**
      * A webhook from the realtime server, as its request came (`raw` the body as sent, `path` with its query): checked,
      * its events opened and handed to the handlers on() set. Answers 204 once every handler is done, 401 for a request
-     * the realtime server didn't sign, 500 when a handler threw (the realtime server sends the batch again later).
+     * the realtime server didn't sign or a copy of a delivery taken already, 500 when a handler threw (the realtime
+     * server sends the batch again later).
      */
     async webhook(raw: string, headers: { get(name: string): string | null | undefined }, path: string): Promise<RouteAnswer> {
         const site = headers.get('x-wordplus-site'), timestamp = headers.get('x-wordplus-timestamp'), signature = headers.get('x-wordplus-signature');
@@ -1477,6 +1596,17 @@ export class Realtime {
         if (Math.abs(nowS() - Number(timestamp)) > WEBHOOK_WINDOW_S) return { status: 401, body: { code: 'stale_signature' } };
         const expected = hex(await hmac(await this.webhookKeyOf(), timestamp + '\nPOST\n' + path + '\n' + (await sha256Hex(raw))));
         if (!sameString(expected, signature)) return { status: 401, body: { code: 'bad_signature' } };
+
+        // A delivery is taken once: a copy of it within its window is refused, as anyone who caught one could send its
+        // events to the handlers again. It carries no id of its own, so it is known by its signature, which covers its
+        // time, path and body, kept for twice the window. The realtime server signs each try anew, so a delivery tried
+        // again is taken.
+        try {
+            if (!(await this.deliveries.add(DELIVERY_PREFIX + expected, 2 * WEBHOOK_WINDOW_S))) return { status: 401, body: { code: 'replayed_signature' } };
+        } catch (error) {
+            console.error('wordplus-realtime: the webhook could not keep its delivery', error);
+            return { status: 500, body: { code: 'store_failed' } };
+        }
 
         let events: unknown;
         try {
@@ -1578,8 +1708,16 @@ export class Realtime {
         };
     }
 
-    /** @internal What an emit sends: each sealed room's own copy, the others together, each user's own copy; the kept ids by room. */
+    /** @internal Sends one event, as batch() does: the kept ids by room. */
     async emitEvent(event: EmitEvent): Promise<Record<string, string>> {
+        return (await this.batch([event]))[0];
+    }
+
+    /**
+     * What an emit sends, as the realtime server takes it (`/emit` one, `/emit/batch` several): each sealed room's own
+     * copy, the others together, each user's own copy sealed with their key. Throws for an event it would refuse.
+     */
+    private async partsOf(event: EmitEvent): Promise<Record<string, unknown>[]> {
         if (typeof event.event !== 'string' || event.event === '') throw new RealtimeError('bad_request');
         const rooms = [...new Set((Array.isArray(event.rooms) ? event.rooms : event.rooms === undefined ? [] : [event.rooms]).map(String))];
         const users = [...new Set((Array.isArray(event.users) ? event.users : event.users === undefined ? [] : [event.users]).map(String))];
@@ -1588,8 +1726,7 @@ export class Realtime {
 
         if (event.everyone) {
             if (rooms.length + users.length > 0) throw new RealtimeError('bad_request');
-            await this.signed('POST', '/wordplus/realtime/emit', { everyone: true, event: event.event, data, ...except });
-            return {};
+            return [{ everyone: true, event: event.event, data, ...except }];
         }
 
         const sealing = event.seal !== false && this.sealing();
@@ -1619,16 +1756,7 @@ export class Realtime {
         }
         if (plainUsers.length > 0) out.push({ users: plainUsers, event: event.event, data, ...except });
 
-        const ids: Record<string, string> = {};
-        if (out.length === 1) {
-            Object.assign(ids, ((await this.signed('POST', '/wordplus/realtime/emit', out[0])) as { ids?: Record<string, string> }).ids ?? {});
-            return ids;
-        }
-        for (let i = 0; i < out.length; i += BATCH) {
-            const answer = (await this.signed('POST', '/wordplus/realtime/emit/batch', { events: out.slice(i, i + BATCH) })) as { ids?: Array<Record<string, string>> };
-            for (const kept of Array.isArray(answer.ids) ? answer.ids : []) Object.assign(ids, kept);
-        }
-        return ids;
+        return out;
     }
 
     /** @internal A request to the realtime server, signed as the app. */
@@ -2113,10 +2241,7 @@ export class RoomQueries {
     async history(ask: { before?: string; after?: string; limit?: number; days?: number } = {}): Promise<{ events: KeptEvent[]; more: boolean }> {
         const query = new URLSearchParams(Object.entries(ask).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]));
         const answer = await this.realtime.request('GET', '/wordplus/realtime/rooms/' + encodeURIComponent(this.room) + '/history' + (query.size ? '?' + query : ''));
-        return {
-            events: await Promise.all((answer.events ?? []).map(async (e: any) => ({ id: e.id, at: e.at, event: e.event, data: await this.realtime.opened(e.data), ...(e.from !== undefined ? { from: String(e.from) } : {}) }))),
-            more: !!answer.more,
-        };
+        return { events: await this.realtime.keptEvents(answer.events), more: !!answer.more };
     }
 
     /** Erases the room's history: one event by its id, or all of it. How many were erased. */
@@ -2208,8 +2333,21 @@ export class UserQueries {
     constructor(
         private readonly realtime: Realtime,
         readonly id: string,
+        /** The id as the app gave it, a number or a string, as its profile() and hidden() are asked with it. */
+        private readonly given: UserId = id,
     ) {
         this.path = '/wordplus/realtime/users/' + encodeURIComponent(id);
+    }
+
+    /**
+     * Tells the realtime server now what the user's next identity would carry: their entry in the directory (`profile`),
+     * none for a user without one or cut off from the keys, which it forgets, and whether they hide (`hidden`). Their open
+     * pages follow at once, rather than when their identity is renewed, up to 6 hours later. Call it when their name or
+     * picture changes, or when they turn "hide my status" on or off: a user who hides is offline at once everywhere. One
+     * request, sent to no page. Throws `http_404` on a realtime server from before it.
+     */
+    async refresh(): Promise<void> {
+        await this.realtime.request('POST', this.path + '/profile', await this.realtime.profileState(this.given));
     }
 
     /** Online, or offline since `at`, and how many connections vouched for them are open. */
@@ -2673,10 +2811,16 @@ function normalized(options: RoomOptions): RoomEntry['options'] {
         history,
         emit: names(options.emit),
         webhook: names(options.webhook),
+        // room.occupied and room.vacated: null at once, 0 never, n seconds the vacated waits for the room to fill again,
+        // when neither is said (a page that reloads or moves to the app's next page).
+        occupancy:
+            options.occupancy === false ? 0
+            : typeof options.occupancy === 'number' && Number.isFinite(options.occupancy) ? Math.max(0, Math.min(MAX_VACATED_WAIT, Math.floor(options.occupancy)))
+            : null,
     };
 }
 
-/** A room's options as a token carries them: `p`, `c`, `h`, `e`, `w`, `ro`, only those set. */
+/** A room's options as a token carries them: `p`, `c`, `h`, `e`, `w`, `o`, `ro`, only those set. */
 function short(options: RoomEntry['options'], readOnly: boolean): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     if (options.presence) out.p = 1;
@@ -2684,6 +2828,7 @@ function short(options: RoomEntry['options'], readOnly: boolean): Record<string,
     if (options.history) out.h = [options.history.last, options.history.days];
     if (options.emit === '*' || options.emit.length > 0) out.e = options.emit;
     if (options.webhook === '*' || options.webhook.length > 0) out.w = options.webhook;
+    if (options.occupancy !== null) out.o = options.occupancy;
     if (readOnly) out.ro = 1;
     return out;
 }

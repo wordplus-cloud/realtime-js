@@ -163,6 +163,7 @@ A call in such a chat takes the name of its room, and its rule asks the same of 
 | `history` | none | Events kept for pages that reconnect: a number, up to 1,000, for 5 minutes. Or `{ last, seconds }` for less: `{ last: 50, seconds: 120 }` |
 | `emit` | none | Events pages may send to the room: names, or `'*'` for any ([events from the page](events.md)) |
 | `webhook` | none | Which of the page events your server gets too ([webhooks](sending.md#webhooks)) |
+| `occupancy` | at once | When your server hears `room.occupied` and `room.vacated`: `false` never, for rooms it needs neither of, or a number of seconds, at most 60, that `room.vacated` waits for the room to fill again, neither said when it does, so a reload makes no pair ([webhooks](sending.md#webhooks)) |
 | `public` | off | Anyone may join, signed in or not. Its grant names no user, so it may sit in a page a CDN caches. Not sealed |
 | `seal` | on | Its events, its member info and its history are sealed with the room key ([encryption](encryption.md)) |
 

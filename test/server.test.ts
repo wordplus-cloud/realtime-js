@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { createRealtime, HELD, MAX_HISTORY_DAYS, Patterns, Realtime, RealtimeError, streamGrant } from '../src/server/index.js';
+import { createRealtime, HELD, MAX_HISTORY_DAYS, MemoryDeliveries, Patterns, Realtime, RealtimeError, streamGrant } from '../src/server/index.js';
 import { aeadSeal, base64url, hex, hmac, sha256Hex, unbase64url } from '../src/server/crypto.js';
 import { dayOf, Keys, labelUser } from '../src/server/keys.js';
 
@@ -144,6 +144,23 @@ describe('a room\'s rule', () => {
         const grant = await realtime.authorize([room], 42);
         return (await claimsOf(grant.token!, 'wordplus-realtime channels v1')).r[room];
     };
+
+    it('says in its token when the webhook hears room.occupied and room.vacated: at once, never, or after up to 60 seconds', async () => {
+        const realtime = app()
+            .room('a:{id}', () => true, { webhook: '*' })
+            .room('b:{id}', () => true, { occupancy: true })
+            .room('c:{id}', () => true, { occupancy: false })
+            .room('d:{id}', () => true, { occupancy: 20 })
+            .room('e:{id}', () => true, { occupancy: 600 })
+            .room('f:{id}', () => true, { occupancy: 0 });
+
+        expect(await roomOptions(realtime, 'a:1')).not.toHaveProperty('o');
+        expect(await roomOptions(realtime, 'b:1')).not.toHaveProperty('o');
+        expect((await roomOptions(realtime, 'c:1')).o).toBe(0);
+        expect((await roomOptions(realtime, 'd:1')).o).toBe(20);
+        expect((await roomOptions(realtime, 'e:1')).o).toBe(60);
+        expect((await roomOptions(realtime, 'f:1')).o).toBe(0);
+    });
 
     it('comes before its options, as every other rule does and in every language', async () => {
         const rule = vi.fn(() => true);
@@ -1207,11 +1224,31 @@ describe('emitting', () => {
         expect(sent).toHaveLength(3);
     });
 
-    it('sends a batch 100 events to a request, and throws the server\'s refusal', async () => {
-        const { realtime, sent } = recorder();
+    it('sends a batch in as few requests as the server takes, 100 parts each, each event given its own ids, and throws the server\'s refusal', async () => {
+        const { realtime, sent } = recorder((path, body) => ({ ok: true, ids: path.endsWith('/batch') ? body.events.map((e: any) => (e.rooms ? { [e.rooms[0]]: e.rooms[0] + '-id' } : {})) : { r0: 'one' } }));
         realtime.room('r{n}', { public: true });
-        await realtime.batch(Array.from({ length: 3 }, (_, i) => ({ rooms: 'r' + i, event: 'e' })));
-        expect(sent.map((s) => s.path)).toEqual(['/wordplus/realtime/emit', '/wordplus/realtime/emit', '/wordplus/realtime/emit']);
+
+        // Three events, three rooms: one request, not one an event.
+        expect(await realtime.batch(Array.from({ length: 3 }, (_, i) => ({ rooms: 'r' + i, event: 'e' })))).toEqual([{ r0: 'r0-id' }, { r1: 'r1-id' }, { r2: 'r2-id' }]);
+        expect(sent.map((s) => s.path)).toEqual(['/wordplus/realtime/emit/batch']);
+        expect(sent[0].body.events).toHaveLength(3);
+
+        // 150 parts: two requests, and each event's ids where its parts went.
+        sent.length = 0;
+        const answered = await realtime.batch(Array.from({ length: 150 }, (_, i) => ({ rooms: 'r' + i, event: 'e' })));
+        expect(sent.map((s) => s.body.events.length)).toEqual([100, 50]);
+        expect(answered[149]).toEqual({ r149: 'r149-id' });
+
+        // One part in all is a plain emit, whichever event holds it, and an event with nowhere to go sends nothing.
+        sent.length = 0;
+        expect(await realtime.batch([{ event: 'e' }, { rooms: 'r0', event: 'e' }])).toEqual([{}, { r0: 'one' }]);
+        expect(sent.map((s) => s.path)).toEqual(['/wordplus/realtime/emit']);
+
+        // An event the server would refuse throws before anything is sent.
+        sent.length = 0;
+        await expect(realtime.batch([{ rooms: 'r1', event: 'e' }, { rooms: 'bad room', event: 'e' }])).rejects.toMatchObject({ code: 'bad_room' });
+        await expect(realtime.batch([{ rooms: 'r1', event: 'e' }, { event: '' }])).rejects.toMatchObject({ code: 'bad_request' });
+        expect(sent).toHaveLength(0);
 
         const refusing = app({ fetch: async () => Response.json({ ok: false, error: 'too_large' }, { status: 413 }) });
         await expect(refusing.to('r1').emit('e', 'x')).rejects.toMatchObject({ code: 'too_large', status: 413 });
@@ -1427,6 +1464,87 @@ describe('what the realtime server holds', () => {
         expect(sent[18].body).toEqual({ id: null });
         expect(sent[20].body).toEqual({ user: '7', seconds: 600 });
     });
+
+    it('reads many rooms\' history in one request, opened, and room by room from a realtime server without it', async () => {
+        const keys = new Keys(V.local_key, null);
+        const sealed = await keys.sealJson({ url: 'https://docs.example/a/' }, 'ch:pages:1:1');
+        const { realtime, sent } = recorder(() => ({
+            ok: true,
+            rooms: [
+                { room: 'pages:1', events: [{ id: '7-0', at: 7, event: 'page', data: sealed, from: '34' }], more: false },
+                { room: 'pages:2', events: [], more: true },
+            ],
+        }));
+        (realtime as any).localKeys = keys;
+        realtime.room('pages:{id}', () => true, { history: 10 });
+
+        const read = await realtime.histories({ 'pages:1': { after: '6-0' }, 'pages:2': {} });
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).toMatchObject({ method: 'POST', path: '/wordplus/realtime/history/batch', body: { rooms: [{ room: 'pages:1', after: '6-0' }, { room: 'pages:2' }] } });
+        expect(read).toEqual({
+            'pages:1': { events: [{ id: '7-0', at: 7, event: 'page', data: { url: 'https://docs.example/a/' }, from: '34' }], more: false },
+            'pages:2': { events: [], more: true },
+        });
+
+        // 150 rooms: two requests of 100 and 50.
+        sent.length = 0;
+        await realtime.histories(Object.fromEntries(Array.from({ length: 150 }, (_, i) => ['pages:' + i, { limit: 5 }])));
+        expect(sent.map((s) => s.body.rooms.length)).toEqual([100, 50]);
+        expect(sent[0].body.rooms[0]).toEqual({ room: 'pages:0', limit: 5 });
+
+        // A realtime server without the route: each room asked as before.
+        const older: string[] = [];
+        const old = app({
+            api: 'https://rest.example.test/',
+            fetch: async (url) => {
+                const u = new URL(url as string);
+                older.push(u.pathname + u.search);
+                return u.pathname.endsWith('/history/batch') ? new Response('Not Found', { status: 404 }) : Response.json({ ok: true, events: [], more: false });
+            },
+        });
+        expect(await old.histories({ 'pages:1': { after: '7-0' } })).toEqual({ 'pages:1': { events: [], more: false } });
+        expect(older).toEqual(['/wordplus/realtime/history/batch', '/wordplus/realtime/rooms/pages%3A1/history?after=7-0']);
+
+        // Any other refusal is thrown.
+        const refusing = app({ fetch: async () => Response.json({ ok: false, error: 'bad_room' }, { status: 400 }) });
+        await expect(refusing.histories({ 'pages:1': {} })).rejects.toMatchObject({ code: 'bad_room' });
+    });
+
+    it('tells the realtime server a user\'s entry and hidden state now, with the id as the app gave it, and forgets one without a profile', async () => {
+        const hidden = new Set<string | number>();
+        const sent: { method: string; path: string; body: any }[] = [];
+        const app2 = app({
+            api: 'https://rest.example.test/',
+            // The id as the app gives it: 42 a number, which a string would not match.
+            profile: (user) => (user === 42 ? { name: 'Ann' } : null),
+            hidden: (user) => hidden.has(user),
+            fetch: async (url, init) => {
+                const u = new URL(url as string);
+                sent.push({ method: String(init?.method), path: u.pathname, body: JSON.parse(String(init?.body)) });
+                return Response.json({ ok: true, profile: 'set', sockets: 1 });
+            },
+        });
+
+        await app2.user(42).refresh();
+        expect(sent[0]).toMatchObject({ method: 'POST', path: '/wordplus/realtime/users/42/profile' });
+        expect(sent[0].body.hidden).toBe(false);
+        expect(sent[0].body.profile.user_id).toBe(42);
+        // What the identity's token carries for them: the same fields, and the same hash of the entry.
+        const identity = await claimsOf((await app2.identity(42))!.token, 'wordplus-realtime channels v1');
+        expect(sent[0].body.pdh).toBe(identity.pdh);
+        expect(Object.keys(sent[0].body.profile).sort()).toEqual(Object.keys(identity.pd).sort());
+
+        hidden.add(42);
+        await app2.user(42).refresh();
+        expect(sent[1].body.hidden).toBe(true);
+
+        await app2.user('7').refresh();
+        expect(sent[2]).toMatchObject({ path: '/wordplus/realtime/users/7/profile', body: { profile: null, hidden: false } });
+        expect(sent[2].body).not.toHaveProperty('pdh');
+
+        const old = app({ fetch: async () => new Response('Not Found', { status: 404 }) });
+        await expect(old.user(42).refresh()).rejects.toMatchObject({ code: 'http_404' });
+    });
 });
 
 describe('webhooks', () => {
@@ -1435,6 +1553,59 @@ describe('webhooks', () => {
 
     it('check the realtime server\'s signature as PHP makes it', async () => {
         expect(await signedHook(V.webhook.body)).toBe(V.webhook.signature);
+    });
+
+    it('take a delivery once, refusing a copy within its window, and take the same events signed anew', async () => {
+        vi.useFakeTimers({ now: Number(V.webhook.timestamp) * 1000, toFake: ['Date'] });
+        const realtime = app();
+        let got = 0;
+        realtime.on('user.online', () => void got++);
+        const body = JSON.stringify({ events: [{ id: 'w1', type: 'user.online', user: '2', at: 9 }] });
+        const headers = async (timestamp = V.webhook.timestamp, sent = body) => new Headers({ 'X-WordPlus-Site': V.site, 'X-WordPlus-Timestamp': timestamp, 'X-WordPlus-Signature': await signedHook(sent, timestamp) });
+
+        expect((await realtime.webhook(body, await headers(), V.webhook.path)).status).toBe(204);
+        expect(await realtime.webhook(body, await headers(), V.webhook.path)).toEqual({ status: 401, body: { code: 'replayed_signature' } });
+        expect(got).toBe(1);
+
+        // Tried again by the server: the same events, signed at another time.
+        const later = String(Number(V.webhook.timestamp) - 1);
+        expect((await realtime.webhook(body, await headers(later), V.webhook.path)).status).toBe(204);
+        expect(got).toBe(2);
+
+        // A request that isn't signed keeps nothing: only a signature that held is kept.
+        const other = String(Number(V.webhook.timestamp) - 2);
+        expect((await realtime.webhook(body + ' ', await headers(other), V.webhook.path)).body).toEqual({ code: 'bad_signature' });
+        expect((await realtime.webhook(body, await headers(other), V.webhook.path)).status).toBe(204);
+
+        // Once out of its window the copy is stale, whatever was kept.
+        vi.setSystemTime((Number(V.webhook.timestamp) + 400) * 1000);
+        expect((await realtime.webhook(body, await headers(), V.webhook.path)).body).toEqual({ code: 'stale_signature' });
+    });
+
+    it('keep the deliveries where the app says, for servers that share them, and answer 500 when that store fails', async () => {
+        vi.useFakeTimers({ now: Number(V.webhook.timestamp) * 1000, toFake: ['Date'] });
+        const kept = new Map<string, number>();
+        const shared = { add: async (key: string, seconds: number) => (kept.has(key) ? false : (kept.set(key, seconds), true)) };
+        const one = app({ webhookDeliveries: shared }), two = app({ webhookDeliveries: shared });
+        const send = (realtime: Realtime) => realtime.webhook(V.webhook.body, new Headers({ 'X-WordPlus-Site': V.site, 'X-WordPlus-Timestamp': V.webhook.timestamp, 'X-WordPlus-Signature': V.webhook.signature }), V.webhook.path);
+
+        expect((await send(one)).status).toBe(204);
+        expect((await send(two)).body).toEqual({ code: 'replayed_signature' });
+        expect([...kept]).toEqual([['wordplus-realtime:webhook:' + V.webhook.signature, 600]]);
+
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const failing = app({ webhookDeliveries: { add: () => Promise.reject(new Error('down')) } });
+        expect(await send(failing)).toEqual({ status: 500, body: { code: 'store_failed' } });
+        error.mockRestore();
+    });
+
+    it('forget a kept delivery once its time is past, in the memory store', () => {
+        vi.useFakeTimers({ now: 1_000_000, toFake: ['Date'] });
+        const memory = new MemoryDeliveries();
+        expect(memory.add('a', 600)).toBe(true);
+        expect(memory.add('a', 600)).toBe(false);
+        vi.setSystemTime(1_000_000 + 600_000);
+        expect(memory.add('a', 600)).toBe(true);
     });
 
     it('hand each event, opened, to its handlers, a live stream going live among them, and answer 204', async () => {

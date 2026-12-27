@@ -20,7 +20,8 @@
 | Rooms one token names | 100. A page asks for more in several |
 | The data of an event | 1 MB, binary included |
 | Rooms one emit goes to | 1,000, and users 1,000 |
-| Events in one batch request | 100, in the HTTP API. The `batch()` of the packages sends each event as its own emit, so it takes any number |
+| Events in one batch request | 100, in the HTTP API. The `batch()` of the packages sends as many requests of 100 as it needs, so it takes any number |
+| Rooms in one history batch request | 100, in the HTTP API. The `histories()` of the packages sends as many as it needs |
 | The members of a presence room | 100,000. The first 1,000 listed, with `join` and `leave` while it has at most that many |
 | The `info` of a member | 4 KB |
 | A user profile in the directory | 4 KB. 100 users a `users()` |

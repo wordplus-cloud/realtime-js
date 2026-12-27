@@ -34,8 +34,8 @@ describe('the HTTP API pages', () => {
         const spec = readFileSync(join(root, 'spec', 'openapi.yaml'), 'utf8');
         const routes = [
             '/wordplus/realtime/emit:', '/wordplus/realtime/emit/batch:', '/wordplus/realtime/rooms:', '/wordplus/realtime/rooms/{name}:', '/wordplus/realtime/rooms/{name}/history:',
-            '/wordplus/realtime/rooms/{name}/kick:', '/wordplus/realtime/rooms/{name}/recheck:', '/wordplus/realtime/online:', '/wordplus/realtime/users/{id}:', '/wordplus/realtime/users/{id}/disconnect:',
-            '/wordplus/realtime/users/{id}/ask:', '/wordplus/realtime/streams:', '/wordplus/realtime/streams/{name}:', '/wordplus/realtime/streams/{name}/people:',
+            '/wordplus/realtime/history/batch:', '/wordplus/realtime/rooms/{name}/kick:', '/wordplus/realtime/rooms/{name}/recheck:', '/wordplus/realtime/online:',
+            '/wordplus/realtime/users/{id}:', '/wordplus/realtime/users/{id}/disconnect:', '/wordplus/realtime/users/{id}/profile:', '/wordplus/realtime/users/{id}/ask:', '/wordplus/realtime/streams:', '/wordplus/realtime/streams/{name}:', '/wordplus/realtime/streams/{name}/people:',
             '/wordplus/realtime/streams/{name}/chat:', '/wordplus/realtime/streams/{name}/chat/{id}:', '/wordplus/realtime/streams/{name}/pin:',
             '/wordplus/realtime/streams/{name}/slow:', '/wordplus/realtime/streams/{name}/end:', '/wordplus/realtime/streams/{name}/reactions:',
             '/wordplus/realtime/streams/{name}/kick:', '/wordplus/realtime/streams/{name}/ban:', '/wordplus/realtime/streams/{name}/unban:',
@@ -49,9 +49,9 @@ describe('the HTTP API pages', () => {
         for (const route of routes) expect(spec, route).toContain('\n  ' + route + '\n');
         // Every request has an example in each of the five languages, and the webhook its check in the four with a server.
         const samples = codeSamples(spec);
-        expect(samples).toHaveLength(48);
-        for (const set of samples.slice(0, 47)) expect(set.map((s) => s.label).join(',')).toBe('curl,Node,Python,PHP,Go');
-        expect(samples[47].map((s) => s.label).join(',')).toBe('Node,Python,PHP,Go');
+        expect(samples).toHaveLength(50);
+        for (const set of samples.slice(0, 49)) expect(set.map((s) => s.label).join(',')).toBe('curl,Node,Python,PHP,Go');
+        expect(samples[49].map((s) => s.label).join(',')).toBe('Node,Python,PHP,Go');
     });
 
     it('check the webhook in the reference exactly as the webhooks page does', () => {

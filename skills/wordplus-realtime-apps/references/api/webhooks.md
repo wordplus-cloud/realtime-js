@@ -31,13 +31,15 @@ A webhook is signed as a request to the API is, with the webhook key, `HMAC-SHA2
 2. `X-WordPlus-Timestamp` is within 5 minutes of your clock.
 3. `X-WordPlus-Signature` is the hex HMAC-SHA256, under the webhook key, of `"{timestamp}\nPOST\n{path with query}\n{sha256 hex of the body}"`: the path your address has, and the body exactly as it came, before any parsing.
 
-**The packages for Node, PHP and Python check all three for you.** Their webhook route does it before any handler of `on()` runs, and answers `401` to a request WordPlus Cloud did not sign:
+Then take each delivery once: keep its signature for 10 minutes, and answer `401` to a request that carries one you kept. WordPlus Cloud signs each try anew, so a copy never comes from it. Keep the signatures where every server that answers the webhook reads them, such as Redis (`SET key 1 NX EX 600`).
+
+**The packages for Node, PHP and Python check all of it for you.** Their webhook route does it before any handler of `on()` runs, and answers `401` to a request WordPlus Cloud did not sign, and to a copy (`replayed_signature`):
 
 - In Node, `realtime.route` and `realtime.node()`, or `realtime.webhook( raw, headers, path )` for a framework of your own.
 - In PHP, `$realtime->respond( 'webhook', null )`, the webhook route of the Laravel package, or `$realtime->webhook( $raw, $headers, $path )`.
 - In Python, the webhook route of the Django, FastAPI and Flask packages, or `realtime.webhook( raw, headers, path )`.
 
-With none of them, the helpers on [signing requests](signing.md) do all three, then hand you the events:
+With none of them, the helpers on [signing requests](signing.md) do all three, then hand you the events. They keep nothing, so taking each delivery once is yours to add, as above:
 
 **Node**
 
