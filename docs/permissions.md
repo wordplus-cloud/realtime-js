@@ -480,7 +480,7 @@ What `streamToken()` takes for each person:
 | `chat` | `write` or `read`: whether they may write in the chat |
 | `mod` | `true` for someone who keeps the chat without hosting |
 | `src` | what a host may send: `camera`, `microphone`, `screen` |
-| `quality` | the best picture a host sends: `720p` or `1080p` |
+| `quality` | the largest picture a host may choose: `720p`, `1080p` or `1440p`, up to Ultra HD without it. A larger one makes each viewer count for more ([what a viewer counts](limits.md#what-a-viewer-counts)) |
 | `settings` | the settings of the stream, below |
 
 A visitor who is not signed in (`null`) may only be a viewer: `streamToken()` throws if asked for more. `realtime.streams()` keeps working for apps that have it.

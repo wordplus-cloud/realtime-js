@@ -227,7 +227,7 @@ const stream = await rt.joinStream( streamToken );
   | `chat` | `write` or `read` |
   | `mod` | `true` for someone who keeps the chat without hosting |
   | `src` | what the host may send: `camera`, `microphone`, `screen` |
-  | `quality` | the best picture the host sends: `720p` or `1080p` |
+  | `quality` | the largest picture the host may choose in the studio: `720p`, `1080p` or `1440p`. Without it, up to Ultra HD. A larger picture makes each viewer count for more ([what a viewer counts](limits.md#what-a-viewer-counts)) |
   | `settings` | the settings of the stream, below |
 
 - **A visitor who is not signed in** is `null`, and may only be a viewer: `streamToken()` throws if asked for more. With `chat: 'read'`, the player offers them Log in to chat, to the page its `login-url` names.
@@ -295,7 +295,7 @@ stream.on( 'viewers', ( n ) => {} );     // how many watch, the host not counted
   ```
 
 - **`video: false`** in `rt.joinStream( streamToken, { video: false } )` joins without the picture, for a page that shows the chat or the count. `watch()` fetches it later.
-- **The quality:** `stream.qualities()` lists the layers a viewer may choose, the best first, each `high`, `medium` or `low` with its width and height, none above 720p. `stream.setQuality( 'medium' )` watches that layer whatever the size of the video, and `'auto'`, the default, picks by its size and the connection, up to Full HD for a big player.
+- **The quality:** `stream.qualities()` lists the layers a viewer may choose, the best first, each `high`, `medium` or `low` with its width and height, none above 720p. `stream.setQuality( 'medium' )` watches that layer whatever the size of the video, and `'auto'`, the default, picks by its size and the connection, up to the whole picture for a player large enough.
 - **How it plays:** `stream.stats()` is what this browser measures once a second while the picture comes: the picture and the sound that arrive (codec, size, frames, loss), the media server and the round trip, how long the picture took to start, stalls and reconnects, and the last things that happened. It is sent nowhere, for a page that shows it or a person debugging.
 - **`stream.leave()`** leaves the stream, its picture and its chat.
 
@@ -528,4 +528,4 @@ A stream is for everyone watching it, so its picture and chat are not encrypted 
 | `no_encoder` | Going live from OBS before its picture came |
 | `read_only`, `slow`, `timeout`, `too_long`, `links`, `not_live` | A message refused: the chat is read-only for them, it came sooner than slow mode allows, they are timed out, it is over 500 characters, a link from someone who does not keep the chat, or the chat is closed while the stream is not live |
 
-**When the credits run out.** Viewers above what your plan includes take credits from your account, a credit a minute each ([limits](limits.md)). Once the credits of the month, those you bought and what the account may borrow are used, a new viewer above that number is not let in. Everyone watching goes on, the host and the guests come in, and someone signed in who was watching comes back after a reload. Buy credits in your WordPlus Cloud account, or the next month refills them, and new viewers come in again.
+**When the credits run out.** Viewers above what your plan includes take credits from your account, a credit a minute each in Full HD and more in a larger picture ([what a viewer counts](limits.md#what-a-viewer-counts)). Once the credits of the month, those you bought and what the account may borrow are used, a new viewer above that number is not let in. Everyone watching goes on, the host and the guests come in, and someone signed in who was watching comes back after a reload. Buy credits in your WordPlus Cloud account, or the next month refills them, and new viewers come in again.

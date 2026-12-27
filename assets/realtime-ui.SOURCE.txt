@@ -1,1 +1,1 @@
-@wordplus/realtime-ui 1.2.0 05a4891
+@wordplus/realtime-ui 1.3.0 694264c

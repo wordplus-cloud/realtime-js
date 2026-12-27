@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.3.1 - 2026-12-27
+
+Every name that worked in 1.3.0 still works.
+
+### Look at your live streams
+
+- **Set `quality` if your hosts shouldn't choose a larger picture.** Since 1.3.0 the studio lets a host choose up to
+  Ultra HD, and those release notes didn't say what it costs. A viewer of a picture above Full HD with Standard detail
+  counts for more than one, up to five, toward the viewers your plan includes and in credits. Give `streamToken()`
+  or your rule a `quality` of `720p`, `1080p` or `1440p` to set the most a host may choose. A host who chooses nothing
+  streams as before, in Full HD with Standard detail, where a viewer counts for one. The table is in `docs/limits.md`.
+
+### New
+
+- `quality` takes `1440p` in the types too.
+
+### Fixed
+
+- **Adding a person to a call** turned off the camera and the microphone of both people in it, as the call went on as a
+  group call. They stay as they were.
+- The docs said that a host sends up to 1080p at most.
+
 ## 1.3.0 - 2026-12-27
 
 Every name that worked in 1.2.0 still works.

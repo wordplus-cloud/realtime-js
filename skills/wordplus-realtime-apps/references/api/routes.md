@@ -338,7 +338,7 @@ Its claims go in this order, those not set left out, so every language signs the
 | `chat` | `write` or `read` |
 | `mod` | `true` for someone who keeps the chat |
 | `src` | what a host or a guest may send: `[ "camera", "microphone", "screen" ]` |
-| `q` | the best picture they send: `720p` or `1080p` |
+| `q` | the largest picture a host may choose: `720p`, `1080p` or `1440p`. Left out for up to Ultra HD |
 | `stage` | `false`: the stream takes no guests. Nobody raises a hand, and its host invites nobody |
 | `offline` | `open` or `closed`: the chat while the stream is not live |
 | `links` | `false`: links only from those who keep the chat |

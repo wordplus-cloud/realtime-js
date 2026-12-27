@@ -186,8 +186,8 @@ export interface StreamTokenOptions {
     mod?: boolean;
     /** What a host or guest may send. */
     src?: Array<'camera' | 'microphone' | 'screen'>;
-    /** A cap on the picture they send. */
-    quality?: '720p' | '1080p';
+    /** The largest picture a host may choose: up to Ultra HD without it, where each viewer counts for more. */
+    quality?: '720p' | '1080p' | '1440p';
     /** The stream's own settings, which should be the same in every token for it. */
     settings?: StreamSettings;
 }
@@ -210,7 +210,7 @@ export type StreamRole = 'host' | 'guest' | 'viewer';
 /**
  * What streams()'s rule answers: false for no, a role, or the role with more: `info` (a name and an https picture; the
  * user's `profile` by default), `chat` (`write` or `read`), `mod` (moderates the chat; a host always does), `src` (what a
- * host or guest may send) and `quality` (a cap on the picture they send).
+ * host or guest may send) and `quality` (the largest picture a host may choose, up to Ultra HD without it).
  */
 export type StreamAnswer = false | null | undefined | StreamRole | {
     role: StreamRole;
@@ -218,7 +218,7 @@ export type StreamAnswer = false | null | undefined | StreamRole | {
     chat?: 'write' | 'read';
     mod?: boolean;
     src?: Array<'camera' | 'microphone' | 'screen'>;
-    quality?: '720p' | '1080p';
+    quality?: '720p' | '1080p' | '1440p';
 };
 
 /** Who is what in a live stream the app owns. `user` is null for a visitor who isn't signed in: only a viewer may be one. */

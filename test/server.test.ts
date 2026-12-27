@@ -518,6 +518,10 @@ describe('streamToken()', () => {
         expect(made.name).toBe('show:7');
         expect(claims).toMatchObject({ str: 'show:7', role: 'host', sub: '42', name: 'User 42', src: ['camera'], q: '720p', reactions: true, people: 'all', stage: false, offline: 'closed', links: false, fresh: true });
         expect(claims.exp - claims.iat).toBe(600);
+        // The caps a host's picture may have, none for up to Ultra HD.
+        for (const quality of ['1080p', '1440p', undefined] as const) {
+            expect(claimsOfGrant(opened(await app().streamToken(42, 'show:7', { role: 'host', quality })).token).q).toBe(quality);
+        }
     });
 
     it('makes a viewer by default, of a visitor too, with no rule anywhere', async () => {
